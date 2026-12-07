@@ -90,10 +90,13 @@ async function sendLead(bot, lead) {
     } catch (err) { console.error('WhatsApp fehlgeschlagen:', err.message); }
   }
 
-  // 2) E-Mail ueber ein Formspree-Formular (LEAD_FORMSPREE_URL)
-  if (process.env.LEAD_FORMSPREE_URL) {
+  // 2) E-Mail ueber ein Formspree-Formular.
+  //    Eigenes Formular pro Kunde: LEAD_FORMSPREE_<BOT_ID> (z. B. LEAD_FORMSPREE_CARTRUST24),
+  //    sonst das allgemeine LEAD_FORMSPREE_URL (geht an dich).
+  const formUrl = process.env['LEAD_FORMSPREE_' + String(bot.id || '').toUpperCase().replace(/[^A-Z0-9]/g, '_')] || process.env.LEAD_FORMSPREE_URL;
+  if (formUrl) {
     try {
-      const r = await fetch(process.env.LEAD_FORMSPREE_URL, {
+      const r = await fetch(formUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ _subject: subject, betrieb: bot.name, art: lead.art, name: lead.name, kontakt: lead.kontakt, wunsch: lead.wunsch, zusammenfassung: lead.zusammenfassung, message: text })
