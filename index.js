@@ -75,16 +75,42 @@ async function sendLead(bot, lead) {
     `Eingegangen: ${new Date().toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}`
   ];
   const text = lines.join('\n');
-  console.log(`[LEAD ${bot.id}] ->`, to || '(keine E-Mail hinterlegt)', '\n' + text);
-  if (!mailer || !to) return false;
-  await mailer.sendMail({
-    from: process.env.MAIL_FROM || process.env.SMTP_USER,
-    to,
-    bcc: process.env.LEAD_BCC || undefined,
-    subject: `Neue ${lead.art === 'rueckruf' ? 'Rückrufbitte' : lead.art === 'termin' ? 'Terminanfrage' : 'Anfrage'}: ${lead.name || 'Kunde'} (Chatbot)`,
-    text
-  });
-  return true;
+  const subject = `Neue ${lead.art === 'rueckruf' ? 'Rückrufbitte' : lead.art === 'termin' ? 'Terminanfrage' : 'Anfrage'}: ${lead.name || 'Kunde'} (Chatbot ${bot.name})`;
+  console.log(`[LEAD ${bot.id}]`, '\n' + text);
+  let delivered = false;
+
+  // 1) WhatsApp an dich selbst ueber CallMeBot (CALLMEBOT_PHONE + CALLMEBOT_APIKEY)
+  if (process.env.CALLMEBOT_PHONE && process.env.CALLMEBOT_APIKEY) {
+    try {
+      const base = process.env.CALLMEBOT_URL || 'https://api.callmebot.com/whatsapp.php';
+      const url = `${base}?phone=${encodeURIComponent(process.env.CALLMEBOT_PHONE)}&apikey=${encodeURIComponent(process.env.CALLMEBOT_APIKEY)}&text=${encodeURIComponent('🔔 ' + subject + '\n\n' + text)}`;
+      const r = await fetch(url);
+      if (r.ok) delivered = true; else console.error('WhatsApp fehlgeschlagen: HTTP', r.status);
+    } catch (err) { console.error('WhatsApp fehlgeschlagen:', err.message); }
+  }
+
+  // 2) E-Mail ueber ein Formspree-Formular (LEAD_FORMSPREE_URL)
+  if (process.env.LEAD_FORMSPREE_URL) {
+    try {
+      const r = await fetch(process.env.LEAD_FORMSPREE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ _subject: subject, betrieb: bot.name, art: lead.art, name: lead.name, kontakt: lead.kontakt, wunsch: lead.wunsch, zusammenfassung: lead.zusammenfassung, message: text })
+      });
+      if (r.ok) delivered = true; else console.error('Formspree fehlgeschlagen: HTTP', r.status, await r.text().catch(() => ''));
+    } catch (err) { console.error('Formspree fehlgeschlagen:', err.message); }
+  }
+
+  // 3) E-Mail ueber eigenen SMTP-Zugang (SMTP_...)
+  if (mailer && to) {
+    try {
+      await mailer.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to, bcc: process.env.LEAD_BCC || undefined, subject, text });
+      delivered = true;
+    } catch (err) { console.error('SMTP fehlgeschlagen:', err.message); }
+  }
+
+  if (!delivered) console.error(`[LEAD ${bot.id}] Kein Kanal hat funktioniert – Anfrage nur im Log.`);
+  return delivered;
 }
 
 // ----------------------------------------------------------------------------- Prompt
@@ -233,7 +259,10 @@ app.post('/chat', async (req, res) => {
 });
 
 async function runLeadTool(bot, input) {
-  try { await sendLead(bot, input || {}); return 'Anfrage wurde an das Team geschickt.'; }
+  try {
+    const ok = await sendLead(bot, input || {});
+    return ok ? 'Anfrage wurde an das Team geschickt.' : 'Weiterleiten fehlgeschlagen. Bitte den Kunden bitten, direkt anzurufen oder per WhatsApp zu schreiben.';
+  }
   catch (err) { console.error('E-Mail fehlgeschlagen:', err.message); return 'Weiterleiten fehlgeschlagen. Bitte den Kunden bitten, direkt anzurufen.'; }
 }
 

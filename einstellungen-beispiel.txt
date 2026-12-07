@@ -22,3 +22,10 @@ MAIL_FROM=Botkraft <anfragen@botkraft24.de>
 LEAD_BCC=Tamim.Raschidi@outlook.de
 # Falls ein Bot keine leadEmail hat
 FALLBACK_LEAD_EMAIL=Tamim.Raschidi@outlook.de
+
+# Benachrichtigung bei neuen Anfragen
+# WhatsApp an dich selbst (CallMeBot, einmalig per WhatsApp freischalten):
+CALLMEBOT_PHONE=+4917670726250
+CALLMEBOT_APIKEY=
+# E-Mail ueber ein Formspree-Formular:
+LEAD_FORMSPREE_URL=https://formspree.io/f/xpwradny
