@@ -319,10 +319,16 @@ async function chatOpenAI({ system, messages, bot, maxTokens }) {
   const tools = bot ? [{ type: 'function', function: { name: LEAD_TOOL.name, description: LEAD_TOOL.description, parameters: LEAD_TOOL.input_schema } }] : null;
   let convo = [{ role: 'system', content: system }, ...messages];
   let useTools = !!tools;
+  let emptyRetry = false;
   for (let round = 0; round < 3; round++) {
     let data;
     try {
-      data = await openaiRequest({ model: OPENAI_MODEL, messages: convo, max_completion_tokens: maxTokens, ...(useTools ? { tools } : {}) });
+      // Denk-Modelle (z. B. gpt-oss) verbrauchen Tokens fuers interne Nachdenken: darum mehr Spielraum
+      data = await openaiRequest({
+        model: OPENAI_MODEL, messages: convo, max_completion_tokens: Math.max(maxTokens * 4, 2000),
+        ...(process.env.OPENAI_REASONING_EFFORT ? { reasoning_effort: process.env.OPENAI_REASONING_EFFORT } : {}),
+        ...(useTools ? { tools } : {})
+      });
     } catch (err) {
       // Manche Modelle koennen keine Werkzeuge ueber Chat Completions: dann ohne Werkzeug weiter
       if (useTools && err.status === 400) { console.warn('OpenAI ohne Werkzeug:', err.message); useTools = false; round--; continue; }
@@ -331,7 +337,11 @@ async function chatOpenAI({ system, messages, bot, maxTokens }) {
     const msg = data.choices && data.choices[0] && data.choices[0].message;
     if (!msg) return '';
     const calls = msg.tool_calls || [];
-    if (!calls.length) return (msg.content || '').trim();
+    if (!calls.length) {
+      const out = (msg.content || '').trim();
+      if (out || emptyRetry) return out;
+      emptyRetry = true; round--; console.warn('Leere Antwort, neuer Versuch'); continue;
+    }
     convo.push({ role: 'assistant', content: msg.content || null, tool_calls: calls });
     for (const call of calls) {
       let input = {};
