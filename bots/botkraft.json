@@ -1,0 +1,18 @@
+{
+  "name": "Botkraft",
+  "botName": "der Botkraft-Assistent",
+  "du": true,
+  "allowedOrigins": ["https://botkraft24.de", "https://www.botkraft24.de"],
+  "leadEmail": "Tamim.Raschidi@outlook.de",
+  "greeting": "Hi! Ich bin der Assistent von Botkraft. Frag mich alles rund um Chatbots für deinen Betrieb.",
+  "subtitle": "Antwortet sofort – rund um die Uhr",
+  "launcherText": "Fragen? Ich antworte sofort.",
+  "quickReplies": [
+    { "label": "Was kostet das?", "message": "Was kostet ein Chatbot bei euch?" },
+    { "label": "Wie läuft das ab?", "message": "Wie läuft die Einrichtung ab?" },
+    { "label": "Rückruf", "message": "Ich hätte gern einen Rückruf." }
+  ],
+  "colors": { "primary": "#0d9488", "primaryDark": "#0f3d3a", "accent": "#22c55e" },
+  "whatsapp": "4917670726250",
+  "wissen": "Botkraft ist ein kleiner Hamburger Anbieter von KI-Chatbots für lokale Betriebe (Friseure, Praxen, Handwerk, Gastronomie, Fitness). Ansprechpartner: Tamim Raschidi, WhatsApp/Telefon +49 176 70726250, E-Mail Tamim.Raschidi@outlook.de.\nDer Bot beantwortet Kundenfragen rund um die Uhr, nimmt Terminwünsche und Rückrufbitten auf und schickt sie per E-Mail an den Betrieb, verlinkt auf Wunsch ein Online-Buchungssystem und antwortet mehrsprachig.\nPreise: Start 49 € pro Monat + 390 € einmalige Einrichtung. Plus 89 € pro Monat + 690 € Einrichtung (zusätzlich Kalender-Anbindung, mehrsprachig, Monatsbericht). Pilotaktion: die ersten 3 Betriebe in Hamburg zahlen die halbe Einrichtung. Monatlich kündbar. Hosting, KI-Kosten und kleine Änderungen inklusive.\nAblauf: kostenloses Erstgespräch (30 Min.), dann ca. 7 Tage bis zum Livegang nach Erhalt der Infos, gemeinsamer Test, Betreuung.\nDatenschutz: Antworten werden über die Claude-API von Anthropic erzeugt; mit jedem Kunden wird ein Auftragsverarbeitungsvertrag geschlossen. Keine Rechtsberatung, keine Garantien.\nAuf botkraft24.de gibt es einen Baukasten, mit dem man sich in 2 Minuten eine Vorschau des eigenen Bots zusammenklicken kann."
+}

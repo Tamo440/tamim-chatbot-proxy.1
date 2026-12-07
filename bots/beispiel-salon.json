@@ -1,0 +1,17 @@
+{
+  "name": "Salon Lina",
+  "botName": "Lina",
+  "du": true,
+  "allowedOrigins": ["https://www.salon-lina-beispiel.de"],
+  "leadEmail": "Tamim.Raschidi@outlook.de",
+  "greeting": "Hallo! Ich bin Lina, die digitale Assistentin von Salon Lina. Wie kann ich dir helfen?",
+  "subtitle": "Antwortet sofort – rund um die Uhr",
+  "launcherText": "Fragen? Schreib uns!",
+  "quickReplies": [
+    { "label": "Öffnungszeiten", "message": "Wann habt ihr geöffnet?" },
+    { "label": "Preise", "message": "Was kostet ein Haarschnitt?" },
+    { "label": "Termin anfragen", "message": "Ich hätte gern einen Termin." }
+  ],
+  "colors": { "primary": "#db2777", "primaryDark": "#831843", "accent": "#f59e0b" },
+  "wissen": "BEISPIEL-BETRIEB (erfunden) – diese Datei ist eine Vorlage.\nAdresse: Osterstraße 12, 20259 Hamburg-Eimsbüttel. Telefon 040 123456.\nÖffnungszeiten: Di–Fr 9–19 Uhr, Sa 9–15 Uhr, So und Mo geschlossen.\nLeistungen und Preise: Damenhaarschnitt ab 45 €, Herrenhaarschnitt 29 €, Kinder bis 12 Jahre 19 €, Färben ab 65 € (lange Haare ab 85 €), Strähnen ab 75 €, Balayage ab 140 € (ca. 3 Stunden), Hochsteckfrisur ab 55 €.\nKartenzahlung möglich. Parkhaus 3 Minuten entfernt. Barrierefreier Zugang.\nTermine: werden vom Team per SMS bestätigt. Absagen bitte bis 24 Stunden vorher."
+}
