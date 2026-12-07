@@ -1,6 +1,7 @@
 # Botkraft-Server
 
-Chatbots für deine Kunden, angetrieben von Claude (Anthropic).
+Chatbots für deine Kunden, angetrieben von Claude (Anthropic) oder OpenAI.
+Ist `ANTHROPIC_API_KEY` gesetzt, nutzt der Server Claude, sonst `OPENAI_API_KEY` (Modell über `OPENAI_MODEL`).
 Wissen und API-Schlüssel liegen **nur hier auf dem Server**, nie im Website-Code.
 
 ## Ordner

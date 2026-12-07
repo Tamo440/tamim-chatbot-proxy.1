@@ -12,11 +12,15 @@ const PORT = process.env.PORT || 3000;
 const DEFAULT_MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
 const PREVIEW_MODEL = process.env.PREVIEW_MODEL || 'claude-haiku-5-5';
 
-if (!process.env.ANTHROPIC_API_KEY) {
-  console.error('FEHLER: Umgebungsvariable ANTHROPIC_API_KEY fehlt.');
+// Anbieter: Claude, wenn ANTHROPIC_API_KEY gesetzt ist, sonst OpenAI mit OPENAI_API_KEY
+const PROVIDER = process.env.ANTHROPIC_API_KEY ? 'claude' : (process.env.OPENAI_API_KEY ? 'openai' : null);
+if (!PROVIDER) {
+  console.error('FEHLER: Bitte ANTHROPIC_API_KEY oder OPENAI_API_KEY als Umgebungsvariable setzen.');
   process.exit(1);
 }
-const claude = new Anthropic(); // liest ANTHROPIC_API_KEY automatisch
+const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-5.4-mini';
+const claude = PROVIDER === 'claude' ? new Anthropic() : null; // liest ANTHROPIC_API_KEY automatisch
+console.log('KI-Anbieter:', PROVIDER === 'claude' ? `Claude (${DEFAULT_MODEL})` : `OpenAI (${OPENAI_MODEL})`);
 
 // ----------------------------------------------------------------------------- Bots laden
 // Jede Datei in /bots ist ein Kunde. Der Dateiname (ohne .json) ist die Bot-ID.
@@ -216,12 +220,31 @@ app.post('/chat', async (req, res) => {
   const tools = bot ? [LEAD_TOOL] : undefined;
 
   try {
+    let reply = PROVIDER === 'openai'
+      ? await chatOpenAI({ system, messages, bot, maxTokens: bot ? 500 : 250 })
+      : await chatClaude({ system, messages, bot, model, tools, maxTokens: bot ? 500 : 250 });
+    if (!reply) reply = 'Entschuldigung, da ist etwas schiefgelaufen. Bitte versuchen Sie es noch einmal.';
+    // "choices" damit auch die bisherigen Chat-Fenster die Antwort verstehen
+    res.json({ reply, choices: [{ message: { role: 'assistant', content: reply } }] });
+  } catch (err) {
+    console.error('KI-Fehler:', err.status || '', err.message);
+    res.status(502).json({ error: 'Der Assistent ist gerade nicht erreichbar.' });
+  }
+});
+
+async function runLeadTool(bot, input) {
+  try { await sendLead(bot, input || {}); return 'Anfrage wurde an das Team geschickt.'; }
+  catch (err) { console.error('E-Mail fehlgeschlagen:', err.message); return 'Weiterleiten fehlgeschlagen. Bitte den Kunden bitten, direkt anzurufen.'; }
+}
+
+// ----------------------------------------------------------------------------- Claude
+async function chatClaude({ system, messages, bot, model, tools, maxTokens }) {
     let convo = [...messages];
     let reply = '';
     for (let round = 0; round < 3; round++) {
       const msg = await claude.messages.create({
         model,
-        max_tokens: bot ? 500 : 250,
+        max_tokens: maxTokens,
         system,
         messages: convo,
         ...(tools ? { tools } : {})
@@ -232,20 +255,56 @@ app.post('/chat', async (req, res) => {
 
       const results = [];
       for (const tu of toolUses) {
-        let ok = false;
-        try { ok = tu.name === LEAD_TOOL.name ? (await sendLead(bot, tu.input || {}), true) : false; }
-        catch (err) { console.error('E-Mail fehlgeschlagen:', err.message); }
-        results.push({ type: 'tool_result', tool_use_id: tu.id, content: ok ? 'Anfrage wurde an das Team geschickt.' : 'Weiterleiten fehlgeschlagen. Bitte den Kunden bitten, direkt anzurufen.' });
+        const out = tu.name === LEAD_TOOL.name ? await runLeadTool(bot, tu.input) : 'Unbekanntes Werkzeug.';
+        results.push({ type: 'tool_result', tool_use_id: tu.id, content: out });
       }
       convo = [...convo, { role: 'assistant', content: msg.content }, { role: 'user', content: results }];
     }
-    if (!reply) reply = 'Entschuldigung, da ist etwas schiefgelaufen. Bitte versuchen Sie es noch einmal.';
-    // "choices" damit auch die bisherigen Chat-Fenster die Antwort verstehen
-    res.json({ reply, choices: [{ message: { role: 'assistant', content: reply } }] });
-  } catch (err) {
-    console.error('Claude-Fehler:', err.status || '', err.message);
-    res.status(502).json({ error: 'Der Assistent ist gerade nicht erreichbar.' });
+    return reply;
+}
+
+// ----------------------------------------------------------------------------- OpenAI
+async function openaiRequest(body) {
+  const res = await fetch(`${process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1'}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error((data.error && data.error.message) || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
-});
+  return data;
+}
+
+async function chatOpenAI({ system, messages, bot, maxTokens }) {
+  const tools = bot ? [{ type: 'function', function: { name: LEAD_TOOL.name, description: LEAD_TOOL.description, parameters: LEAD_TOOL.input_schema } }] : null;
+  let convo = [{ role: 'system', content: system }, ...messages];
+  let useTools = !!tools;
+  for (let round = 0; round < 3; round++) {
+    let data;
+    try {
+      data = await openaiRequest({ model: OPENAI_MODEL, messages: convo, max_completion_tokens: maxTokens, ...(useTools ? { tools } : {}) });
+    } catch (err) {
+      // Manche Modelle koennen keine Werkzeuge ueber Chat Completions: dann ohne Werkzeug weiter
+      if (useTools && err.status === 400) { console.warn('OpenAI ohne Werkzeug:', err.message); useTools = false; round--; continue; }
+      throw err;
+    }
+    const msg = data.choices && data.choices[0] && data.choices[0].message;
+    if (!msg) return '';
+    const calls = msg.tool_calls || [];
+    if (!calls.length) return (msg.content || '').trim();
+    convo.push({ role: 'assistant', content: msg.content || null, tool_calls: calls });
+    for (const call of calls) {
+      let input = {};
+      try { input = JSON.parse(call.function.arguments || '{}'); } catch (e) { /* leer lassen */ }
+      const out = call.function.name === LEAD_TOOL.name ? await runLeadTool(bot, input) : 'Unbekanntes Werkzeug.';
+      convo.push({ role: 'tool', tool_call_id: call.id, content: out });
+    }
+  }
+  return '';
+}
 
 app.listen(PORT, () => console.log(`Botkraft-Server läuft auf Port ${PORT}`));

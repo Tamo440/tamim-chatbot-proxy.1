@@ -1,5 +1,9 @@
-# Pflicht: dein Claude-API-Schluessel (nur hier auf dem Server, NIE in den Website-Code!)
+# Pflicht: EINER der beiden Schluessel (nur hier auf dem Server, NIE in den Website-Code!)
+# Ist ANTHROPIC_API_KEY gesetzt, nutzt der Server Claude, sonst OpenAI.
 ANTHROPIC_API_KEY=sk-ant-...
+OPENAI_API_KEY=sk-...
+# OpenAI-Modell (optional)
+OPENAI_MODEL=gpt-5.4-mini
 
 # Optional: Modelle (Standard: Sonnet fuer Kunden-Bots, Haiku fuer die Baukasten-Vorschau)
 CLAUDE_MODEL=claude-sonnet-5-5
