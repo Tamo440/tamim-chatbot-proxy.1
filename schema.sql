@@ -28,3 +28,8 @@ alter table bk_leads enable row level security;
 grant all on table bk_bots, bk_leads to service_role;
 grant usage, select on sequence bk_leads_id_seq to service_role;
 revoke all on table bk_bots, bk_leads from anon, authenticated;
+
+-- Kaufen mit Stripe (Dezember 2026)
+alter table bk_bots add column if not exists plan text;
+alter table bk_bots add column if not exists stripe_customer text;
+alter table bk_bots add column if not exists stripe_subscription text;

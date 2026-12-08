@@ -69,7 +69,7 @@ export function cleanConfig(c = {}) {
     features: { termine: !!f.termine, rueckruf: !!f.rueckruf, link: !!f.link, sprachen: !!f.sprachen },
     buchungslink: /^https:\/\/\S+$/i.test(str(c.buchungslink, 300)) ? str(c.buchungslink, 300) : '',
     farbe: COLORS[c.farbe] ? c.farbe : 'teal', du: c.du !== false,
-    botname: str(c.botname, 40), begruessung: str(c.begruessung, 300), extra: str(c.extra, 3000),
+    botname: str(c.botname, 40), begruessung: str(c.begruessung, 300), extra: str(c.extra, 7500),
     leadEmail: isEmail(str(c.leadEmail, 200)) ? str(c.leadEmail, 200) : ''
   };
 }
@@ -131,7 +131,7 @@ export async function refreshBots() {
     for (const r of rows) { dbRows.set(r.id, r); if (availability(r) === 'ok') (r.origins || []).forEach(o => dbOrigins.add(o)); }
   } catch (err) { console.error('Bots aus der Datenbank laden fehlgeschlagen:', err.message); }
 }
-function cacheRow(r) {
+export function cacheRow(r) {
   if (!r) return;
   dbRows.set(r.id, r);
   if (availability(r) === 'ok') (r.origins || []).forEach(o => dbOrigins.add(o));
@@ -167,7 +167,7 @@ export function registerSelfService(app, { sendMail, rateLimited }) {
     return readToken(h.startsWith('Bearer ') ? h.slice(7) : '', 'session');
   };
   const view = row => ({
-    id: row.id, status: row.status, availability: availability(row), trialEnds: row.trial_ends,
+    id: row.id, status: row.status, availability: availability(row), trialEnds: row.trial_ends, plan: row.plan || null, hasBilling: !!row.stripe_customer,
     website: (row.origins || [])[0] ? (row.origins[0]).replace('https://', '') : '',
     config: row.config, embed: embedCode(row.id),
     payLink: process.env.STRIPE_PAYMENT_LINK

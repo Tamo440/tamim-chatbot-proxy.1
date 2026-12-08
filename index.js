@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as store from './store.js';
-import { registerSelfService, refreshBots, dbRows, dbOrigins, botFromRow, availability, overDailyCap } from './selfservice.js';
+import { registerSelfService, refreshBots, dbRows, dbOrigins, botFromRow, availability, overDailyCap, cleanConfig, cacheRow } from './selfservice.js';
+import { registerImport } from './importer.js';
+import { registerBilling, registerStripeWebhook } from './billing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -241,6 +243,8 @@ function cleanMessages(raw) {
 // ----------------------------------------------------------------------------- App
 const app = express();
 app.set('trust proxy', 1);
+// Stripe braucht den unveraenderten Text der Anfrage: darum vor express.json
+registerStripeWebhook(app, { sendMail, onChange: cacheRow });
 app.use(express.json({ limit: '64kb' }));
 
 app.use((req, res, next) => {
@@ -259,6 +263,8 @@ app.use((req, res, next) => {
 app.get('/', (req, res) => res.json({ ok: true, service: 'botkraft', bots: Object.keys(BOTS).length + dbRows.size, speicher: store.STORE_KIND }));
 
 registerSelfService(app, { sendMail, rateLimited });
+registerImport(app, { rateLimited, aiComplete });
+registerBilling(app, { rateLimited });
 
 // Oeffentliche Bot-Einstellungen (ohne Wissen/Prompt) fuer das Chat-Fenster
 app.get('/bots/:id', (req, res) => {
@@ -274,9 +280,16 @@ app.post('/chat', async (req, res) => {
 
   const botId = typeof req.body.bot === 'string' ? req.body.bot : null;
   const found = botId ? findBot(botId) : { bot: null, state: 'ok' };
-  const bot = found.bot;
+  let bot = found.bot;
+  // Vorschau im Baukasten: Entwurf wird genau so aufgebaut wie der spaetere echte Bot
+  if (!botId && req.body.draft && typeof req.body.draft === 'object') {
+    if (rateLimited('draft:' + ip, 60, 36e5)) return res.status(429).json({ error: 'Zu viele Testnachrichten. Bitte kurz warten.' });
+    bot = { ...botFromRow({ id: 'vorschau', status: 'active', owner_email: '', origins: [], config: cleanConfig(req.body.draft) }), preview: true, allowedOrigins: null };
+  }
   if (botId && !bot) return res.status(404).json({ error: 'Bot nicht gefunden' });
-  if (!originAllowed(req.headers.origin, bot)) return res.status(403).json({ error: 'Diese Website ist nicht freigeschaltet.' });
+  const siteOrigin = o => !o || /^https:\/\/(www\.)?botkraft24\.de$/.test(o) || (process.env.ALLOW_LOCALHOST === '1' && isLocal(o));
+  if (bot && bot.preview && !siteOrigin(req.headers.origin)) return res.status(403).json({ error: 'Vorschau nur auf botkraft24.de.' });
+  if (!originAllowed(req.headers.origin, bot && bot.preview ? null : bot)) return res.status(403).json({ error: 'Diese Website ist nicht freigeschaltet.' });
   if (found.state !== 'ok') {
     const reply = 'Der Chat ist gerade nicht aktiv. Bitte melden Sie sich direkt beim Betrieb.';
     return res.json({ reply, choices: [{ message: { role: 'assistant', content: reply } }] });
@@ -310,6 +323,7 @@ app.post('/chat', async (req, res) => {
 });
 
 async function runLeadTool(bot, input) {
+  if (bot && bot.preview) return 'TESTMODUS: Nichts wurde verschickt. Sag dem Nutzer freundlich, dass im echten Betrieb diese Anfrage jetzt per E-Mail an den Betrieb gehen wuerde, und fasse sie kurz zusammen.';
   try {
     const ok = await sendLead(bot, input || {});
     return ok ? 'Anfrage wurde an das Team geschickt.' : 'Weiterleiten fehlgeschlagen. Bitte den Kunden bitten, direkt anzurufen oder per WhatsApp zu schreiben.';
@@ -341,6 +355,16 @@ async function chatClaude({ system, messages, bot, model, tools, maxTokens }) {
       convo = [...convo, { role: 'assistant', content: msg.content }, { role: 'user', content: results }];
     }
     return reply;
+}
+
+// Einfache KI-Anfrage (z. B. fuer den Website-Import)
+async function aiComplete(system, user, maxTokens = 2000) {
+  if (PROVIDER === 'openai') {
+    const data = await openaiRequest({ model: OPENAI_MODEL, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_completion_tokens: Math.max(maxTokens * 2, 4000) });
+    return (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+  }
+  const msg = await claude.messages.create({ model: DEFAULT_MODEL, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] });
+  return msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
 }
 
 // ----------------------------------------------------------------------------- OpenAI
