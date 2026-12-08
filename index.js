@@ -6,6 +6,8 @@ import nodemailer from 'nodemailer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as store from './store.js';
+import { registerSelfService, refreshBots, dbRows, dbOrigins, botFromRow, availability, overDailyCap } from './selfservice.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -49,8 +51,16 @@ const originAllowed = (origin, bot) => {
   if (!origin) return true; // z. B. Server-zu-Server oder curl
   if (process.env.ALLOW_LOCALHOST === '1' && isLocal(origin)) return true;
   if (bot) return (bot.allowedOrigins || []).includes(origin) || EXTRA_ORIGINS.includes(origin);
-  return ALL_ORIGINS.has(origin);
+  return ALL_ORIGINS.has(origin) || dbOrigins.has(origin);
 };
+
+// Bot suchen: erst Dateien in /bots, dann Self-Service-Bots aus der Datenbank
+function findBot(id) {
+  if (BOTS[id]) return { bot: BOTS[id], state: 'ok' };
+  const row = dbRows.get(id);
+  if (!row) return { bot: null, state: 'fehlt' };
+  return { bot: botFromRow(row), row, state: availability(row) };
+}
 
 // ----------------------------------------------------------------------------- E-Mail
 const mailer = process.env.SMTP_HOST ? nodemailer.createTransport({
@@ -59,6 +69,17 @@ const mailer = process.env.SMTP_HOST ? nodemailer.createTransport({
   secure: Number(process.env.SMTP_PORT) === 465,
   auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
 }) : null;
+
+async function sendMail({ to, subject, text, html }) {
+  if (!mailer) {
+    console.log(`[MAIL an ${to}] ${subject}\n${text}`);
+    return process.env.ALLOW_NO_MAIL === '1';
+  }
+  try {
+    await mailer.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to, subject, text, html });
+    return true;
+  } catch (err) { console.error('E-Mail fehlgeschlagen:', err.message); return false; }
+}
 
 async function sendLead(bot, lead) {
   const to = bot.leadEmail || process.env.FALLBACK_LEAD_EMAIL;
@@ -79,6 +100,14 @@ async function sendLead(bot, lead) {
   const subject = `Neue ${ART[lead.art] || 'Anfrage'}: ${lead.name || 'Kunde'} (Chatbot ${bot.name})`;
   console.log(`[LEAD ${bot.id}]`, '\n' + text);
   let delivered = false;
+
+  // Self-Service-Bots: Anfrage speichern (Kundenbereich) und per E-Mail an den Betrieb
+  if (bot.source === 'db') {
+    try { await store.insertLead(bot.id, { art: lead.art, name: lead.name, kontakt: lead.kontakt, wunsch: lead.wunsch, zusammenfassung: lead.zusammenfassung }); delivered = true; }
+    catch (err) { console.error('Anfrage speichern fehlgeschlagen:', err.message); }
+    const mailed = await sendMail({ to: bot.leadEmail, subject, text: text + `\n\nAlle Anfragen: ${(process.env.SITE_URL || 'https://botkraft24.de')}/konto/` });
+    return delivered || mailed;
+  }
 
   // 1) WhatsApp an dich selbst ueber CallMeBot (CALLMEBOT_PHONE + CALLMEBOT_APIKEY)
   if (process.env.CALLMEBOT_PHONE && process.env.CALLMEBOT_APIKEY) {
@@ -106,7 +135,7 @@ async function sendLead(bot, lead) {
   }
 
   // 3) E-Mail ueber eigenen SMTP-Zugang (SMTP_...)
-  if (mailer && to) {
+  if (mailer && to && !delivered) {
     try {
       await mailer.sendMail({ from: process.env.MAIL_FROM || process.env.SMTP_USER, to, bcc: process.env.LEAD_BCC || undefined, subject, text });
       delivered = true;
@@ -219,19 +248,22 @@ app.use((req, res, next) => {
   if (origin && originAllowed(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Max-Age', '600');
   }
   if (req.method === 'OPTIONS') return res.sendStatus(origin && originAllowed(origin) ? 204 : 403);
   next();
 });
 
-app.get('/', (req, res) => res.json({ ok: true, service: 'botkraft', bots: Object.keys(BOTS).length }));
+app.get('/', (req, res) => res.json({ ok: true, service: 'botkraft', bots: Object.keys(BOTS).length + dbRows.size, speicher: store.STORE_KIND }));
+
+registerSelfService(app, { sendMail, rateLimited });
 
 // Oeffentliche Bot-Einstellungen (ohne Wissen/Prompt) fuer das Chat-Fenster
 app.get('/bots/:id', (req, res) => {
-  const bot = BOTS[req.params.id];
-  if (!bot) return res.status(404).json({ error: 'Bot nicht gefunden' });
+  const { bot, state } = findBot(req.params.id);
+  if (!bot || state !== 'ok') return res.status(404).json({ error: 'Bot nicht gefunden' });
   const { name, botName, greeting, subtitle, launcherText, quickReplies, colors, whatsapp, position } = bot;
   res.json({ title: name, botName, greeting, subtitle, launcherText, quickReplies, colors, whatsapp, position });
 });
@@ -241,9 +273,18 @@ app.post('/chat', async (req, res) => {
   if (rateLimited(ip)) return res.status(429).json({ error: 'Zu viele Nachrichten. Bitte kurz warten.' });
 
   const botId = typeof req.body.bot === 'string' ? req.body.bot : null;
-  const bot = botId ? BOTS[botId] : null;
+  const found = botId ? findBot(botId) : { bot: null, state: 'ok' };
+  const bot = found.bot;
   if (botId && !bot) return res.status(404).json({ error: 'Bot nicht gefunden' });
   if (!originAllowed(req.headers.origin, bot)) return res.status(403).json({ error: 'Diese Website ist nicht freigeschaltet.' });
+  if (found.state !== 'ok') {
+    const reply = 'Der Chat ist gerade nicht aktiv. Bitte melden Sie sich direkt beim Betrieb.';
+    return res.json({ reply, choices: [{ message: { role: 'assistant', content: reply } }] });
+  }
+  if (found.row && overDailyCap(found.row)) {
+    const reply = `Ich kann gerade leider keine weiteren Fragen beantworten.${bot.telefon ? ' Sie erreichen den Betrieb direkt unter ' + bot.telefon + '.' : ' Bitte melden Sie sich direkt beim Betrieb.'}`;
+    return res.json({ reply, choices: [{ message: { role: 'assistant', content: reply } }] });
+  }
 
   // Alte Clients schicken eine system-Nachricht mit: die nutzen wir nur im Vorschau-Modus
   const raw = Array.isArray(req.body.messages) ? req.body.messages : [];
@@ -356,4 +397,8 @@ async function chatOpenAI({ system, messages, bot, maxTokens }) {
   return '';
 }
 
+console.log('Speicher für Self-Service:', store.STORE_KIND);
+await refreshBots();
+setInterval(refreshBots, 60 * 1000).unref();
+setInterval(() => store.purgeOldLeads(90).catch(err => console.error('Aufräumen fehlgeschlagen:', err.message)), 24 * 36e5).unref();
 app.listen(PORT, () => console.log(`Botkraft-Server läuft auf Port ${PORT}`));
