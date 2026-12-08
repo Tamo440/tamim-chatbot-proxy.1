@@ -12,7 +12,8 @@ async function sb(method, table, { query = '', body, prefer } = {}) {
   const res = await fetch(`${URL_}/rest/v1/${table}${query ? '?' + query : ''}`, {
     method,
     headers: {
-      apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json',
+      // Neue Supabase-Schluessel (sb_secret_...) nur im apikey-Header, alte JWT-Schluessel zusaetzlich als Bearer
+      apikey: KEY, ...(KEY.startsWith('eyJ') ? { Authorization: `Bearer ${KEY}` } : {}), 'Content-Type': 'application/json',
       ...(prefer ? { Prefer: prefer } : {})
     },
     body: body ? JSON.stringify(body) : undefined

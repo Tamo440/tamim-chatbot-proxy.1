@@ -23,3 +23,8 @@ create index if not exists bk_leads_bot on bk_leads (bot_id, created_at desc);
 -- Zugriff nur fuer den Server (service_role). Niemand sonst darf lesen oder schreiben.
 alter table bk_bots  enable row level security;
 alter table bk_leads enable row level security;
+
+-- Nur der Server-Schluessel (service_role) bekommt Zugriff
+grant all on table bk_bots, bk_leads to service_role;
+grant usage, select on sequence bk_leads_id_seq to service_role;
+revoke all on table bk_bots, bk_leads from anon, authenticated;
